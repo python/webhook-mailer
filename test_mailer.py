@@ -1,4 +1,6 @@
+import asyncio
 import json
+from unittest.mock import Mock
 
 import aiohttp
 import aiosmtplib
@@ -7,10 +9,10 @@ import pytest
 
 from aiohttp.helpers import sentinel
 from aiohttp import streams
+from aiohttp.base_protocol import BaseProtocol
 from aiohttp.test_utils import make_mocked_request
 
 import mailer
-
 
 diff = """\
 diff --git a/.gitignore b/.gitignore
@@ -31,7 +33,7 @@ data_with_commits = {
             "id": "2d420b342509e6c2b597af82ea74c4cbb13e2abd",
             "message": "Update .gitignore\n(cherry picked from commit 9d9ed0e5cceef45fd63dc1f7b3fe6e695da16e83)",
             "timestamp": "2017-02-08T15:37:50+03:00",
-            "url": "https://github.com/fayton/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd",
+            "url": "https://github.com/python/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd",
             "author": {
                 "name": "cbiggles",
                 "email": "berker.peksag+cbiggles@gmail.com",
@@ -86,14 +88,41 @@ class FakeSMTP(aiosmtplib.SMTP):
         return {}, "Ok"
 
 
-def make_request(method, path, *, loop=None, headers=sentinel, data=None):
+class FakeDiffResponse:
+
+    status = 200
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        pass
+
+    async def text(self):
+        return diff
+
+
+class FakeDiffFetcherClient:
+    def get(self, url):
+        if (
+            url
+            == "https://github.com/python/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd.diff"
+        ):
+            return FakeDiffResponse()
+        raise NotImplementedError
+
+
+def make_request(method, path, *, headers=sentinel, data=None):
     if headers is sentinel:
         headers = {"Content-Type": "application/json"}
     elif "Content-Type" not in headers:
         headers["Content-Type"] = "application/json"
     if data is not None:
         data = json.dumps(data).encode()
-        payload = streams.StreamReader(loop=loop)
+        payload = streams.StreamReader(
+            protocol=BaseProtocol(asyncio.get_event_loop()),
+            limit=2**16,  # default?
+        )
         payload.feed_data(data)
         payload.feed_eof()
         headers.update({"Content-Length": str(len(data))})
@@ -102,9 +131,9 @@ def make_request(method, path, *, loop=None, headers=sentinel, data=None):
     return make_mocked_request(method, path, headers=headers, payload=payload)
 
 
-async def test_wrong_content_type(loop):
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
+async def test_wrong_content_type():
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
     request = make_request(
         "POST", "/", headers={"content-type": "application/octet-stream"}
     )
@@ -117,34 +146,52 @@ async def test_wrong_content_type(loop):
     )
 
 
-async def test_empty_commits(loop):
+async def test_empty_commits():
     data = data_with_commits.copy()
     del data["commits"]
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
-    request = make_request("POST", "/", data=data, loop=loop)
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
+    request = make_request("POST", "/", data=data)
     event = mailer.PushEvent(client, smtp, request)
     with pytest.raises(mailer.ResponseExit) as exc:
         await event.process()
     assert str(exc.value) == "There is no commit to be processed."
 
 
-async def test_invalid_branch_name(loop):
+async def test_invalid_branch_name():
     data = data_with_commits.copy()
     data["ref"] = "refs/heads/invalid"
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
-    request = make_request("POST", "/", data=data, loop=loop)
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
+    request = make_request("POST", "/", data=data)
     event = mailer.PushEvent(client, smtp, request)
     with pytest.raises(mailer.ResponseExit) as exc:
         await event.process()
     assert str(exc.value) == "Invalid branch name."
 
 
-async def test_send_email(loop):
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
-    request = make_request("POST", "/", data=data_with_commits, loop=loop)
+async def test_unexpected_repository():
+    data = data_with_commits.copy()
+    data["commits"] = [data["commits"][0].copy()]
+    data["commits"][0][
+        "url"
+    ] = "https://github.com/fayton/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd"
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = Mock(wraps=FakeDiffFetcherClient())
+    request = make_request("POST", "/", data=data)
+    event = mailer.PushEvent(client, smtp, request)
+    with pytest.raises(mailer.ResponseExit) as exc:
+        await event.process()
+    assert str(exc.value) == "Malformed payload"
+    assert exc.value.response.status == 400
+    client.get.assert_not_called()
+    assert smtp.sent_mails == []
+
+
+async def test_send_email():
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
+    request = make_request("POST", "/", data=data_with_commits)
     event = mailer.PushEvent(client, smtp, request)
     resp = await event.process()
     assert resp == "Ok"
@@ -162,16 +209,16 @@ async def test_send_email(loop):
     assert diff in body
 
 
-async def test_github_as_committer(loop):
+async def test_github_as_committer():
     data = data_with_commits.copy()
     data["commits"][0]["committer"] = {
         "name": "GitHub",
         "email": "noreply@github.com",
         "username": "web-flow",
     }
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
-    request = make_request("POST", "/", data=data, loop=loop)
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
+    request = make_request("POST", "/", data=data)
     event = mailer.PushEvent(client, smtp, request)
     resp = await event.process()
     assert resp == "Ok"
@@ -180,16 +227,16 @@ async def test_github_as_committer(loop):
     assert mail["From"] == "cbiggles <sender@example.com>"
 
 
-async def test_github_as_committer_with_pusher(loop):
+async def test_github_as_committer_with_pusher():
     data = data_with_pusher.copy()
     data["commits"][0]["committer"] = {
         "name": "GitHub",
         "email": "noreply@github.com",
         "username": "web-flow",
     }
-    smtp = FakeSMTP(hostname="localhost", port=1025, loop=loop)
-    client = aiohttp.ClientSession(loop=loop)
-    request = make_request("POST", "/", data=data, loop=loop)
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = FakeDiffFetcherClient()
+    request = make_request("POST", "/", data=data)
     event = mailer.PushEvent(client, smtp, request)
     resp = await event.process()
     assert resp == "Ok"

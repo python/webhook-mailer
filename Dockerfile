@@ -1,4 +1,4 @@
-FROM python:3.7.17-slim-bookworm
+FROM python:3.14.10-slim-bookworm
 
 # We create an /opt directory with a virtual environment in it to store our
 # application in.

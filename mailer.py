@@ -12,8 +12,8 @@ import aiohttp
 import aiohttp.web
 import aiosmtplib
 
-
 ALLOWED_BRANCHES_CRE = re.compile(r"^(\d\.\d+|main|master)$")
+EXPECTED_REPO = os.environ.get("EXPECTED_REPO", "https://github.com/python/cpython")
 SENDER = os.environ.get("SENDER_EMAIL", "sender@example.com")
 RECIPIENT = os.environ.get("RECIPIENT_EMAIL", "recipient@example.com")
 SMTP_HOSTNAME = os.environ.get("SMTP_HOSTNAME", "localhost")
@@ -83,7 +83,6 @@ async def fetch_diff(client, url):
 
 async def send_email(smtp, message):
     async with smtp as server:
-        await server.connect()
         # Call ehlo() as a workaround for cole/aiosmtplib/#13.
         await server.ehlo()
         if SMTP_USERNAME is not None and SMTP_PASSWORD is not None:
@@ -115,6 +114,11 @@ class PushEvent:
         # Since we use the 'squash and merge' button, there will
         # always be single commit.
         commit = payload["commits"][0]
+        if not commit["url"].startswith(EXPECTED_REPO):
+            raise ResponseExit(
+                status=http.HTTPStatus.BAD_REQUEST,
+                text="Malformed payload",
+            )
         unified_diff = await fetch_diff(self.client, commit["url"] + ".diff")
         diff_stat = get_diff_stat(commit)
         message = build_message(
@@ -151,15 +155,15 @@ async def health(request):
     return aiohttp.web.Response(status=200)
 
 
-def application(loop):
-    app = aiohttp.web.Application(loop=loop)
+def application():
+    app = aiohttp.web.Application()
     app.router.add_post(
         "/",
         create_handler(
-            lambda: aiohttp.ClientSession(loop=loop),
+            lambda: aiohttp.ClientSession(),
             # TODO: remove use_tls=False if we won't use starttls
             lambda: aiosmtplib.SMTP(
-                hostname=SMTP_HOSTNAME, port=SMTP_PORT, loop=loop, use_tls=False
+                hostname=SMTP_HOSTNAME, port=SMTP_PORT, use_tls=False
             ),
         ),
     )
@@ -168,6 +172,5 @@ def application(loop):
 
 
 if __name__ == "__main__":
-    loop = asyncio.get_event_loop()
-    app = application(loop)
+    app = application()
     aiohttp.web.run_app(app, port=PORT, path=UNIX_SOCKET)
