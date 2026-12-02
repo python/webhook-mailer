@@ -82,7 +82,6 @@ async def fetch_diff(client, url):
 
 async def send_email(smtp, message):
     async with smtp as server:
-        await server.connect()
         # Call ehlo() as a workaround for cole/aiosmtplib/#13.
         await server.ehlo()
         if SMTP_USERNAME is not None and SMTP_PASSWORD is not None:
