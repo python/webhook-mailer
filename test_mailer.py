@@ -1,6 +1,7 @@
 import asyncio
+import hmac
 import json
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 import aiosmtplib
@@ -186,6 +187,48 @@ async def test_unexpected_repository():
     assert exc.value.response.status == 400
     client.get.assert_not_called()
     assert smtp.sent_mails == []
+
+
+@pytest.mark.parametrize(
+    ("secret", "signature", "status"),
+    [
+        (None, None, 200),
+        ("", None, 200),
+        ("test-secret", "valid", 200),
+        ("test-secret", None, 403),
+        ("test-secret", "sha256=é", 403),
+        ("test-secret", "tampered", 403),
+    ],
+)
+async def test_webhook_signature(
+    aiohttp_client, monkeypatch, secret, signature, status
+):
+    monkeypatch.setattr(mailer, "GITHUB_WEBHOOK_SECRET", secret)
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    smtp_factory = Mock(return_value=smtp)
+    fetch_diff = AsyncMock(return_value=diff)
+    monkeypatch.setattr(mailer.aiosmtplib, "SMTP", smtp_factory)
+    monkeypatch.setattr(mailer, "fetch_diff", fetch_diff)
+    client = await aiohttp_client(mailer.application())
+
+    body = json.dumps({**data_with_commits, "extra": "é"}, ensure_ascii=False, indent=2)
+    body = body.encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if signature in ("valid", "tampered"):
+        digest = hmac.new(secret.encode("utf-8"), body, "sha256").hexdigest()
+        headers["X-Hub-Signature-256"] = f"sha256={digest}"
+        if signature == "tampered":
+            body += b"\n"
+    elif signature is not None:
+        headers["X-Hub-Signature-256"] = signature
+
+    async with client.post("/", data=body, headers=headers) as response:
+        assert response.status == status
+    if status == 200:
+        assert len(smtp.sent_mails) == 1
+    else:
+        smtp_factory.assert_not_called()
+        fetch_diff.assert_not_called()
 
 
 async def test_send_email():
