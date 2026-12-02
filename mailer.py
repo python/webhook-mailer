@@ -12,7 +12,6 @@ import aiohttp
 import aiohttp.web
 import aiosmtplib
 
-
 ALLOWED_BRANCHES_CRE = re.compile(r"^(\d\.\d+|main|master)$")
 SENDER = os.environ.get("SENDER_EMAIL", "sender@example.com")
 RECIPIENT = os.environ.get("RECIPIENT_EMAIL", "recipient@example.com")
