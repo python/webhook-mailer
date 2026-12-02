@@ -13,6 +13,7 @@ import aiohttp.web
 import aiosmtplib
 
 ALLOWED_BRANCHES_CRE = re.compile(r"^(\d\.\d+|main|master)$")
+EXPECTED_REPO = os.environ.get("EXPECTED_REPO", "https://github.com/python/cpython")
 SENDER = os.environ.get("SENDER_EMAIL", "sender@example.com")
 RECIPIENT = os.environ.get("RECIPIENT_EMAIL", "recipient@example.com")
 SMTP_HOSTNAME = os.environ.get("SMTP_HOSTNAME", "localhost")
@@ -113,6 +114,11 @@ class PushEvent:
         # Since we use the 'squash and merge' button, there will
         # always be single commit.
         commit = payload["commits"][0]
+        if not commit["url"].startswith(EXPECTED_REPO):
+            raise ResponseExit(
+                status=http.HTTPStatus.BAD_REQUEST,
+                text="Malformed payload",
+            )
         unified_diff = await fetch_diff(self.client, commit["url"] + ".diff")
         diff_stat = get_diff_stat(commit)
         message = build_message(

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest.mock import Mock
 
 import aiohttp
 import aiosmtplib
@@ -32,7 +33,7 @@ data_with_commits = {
             "id": "2d420b342509e6c2b597af82ea74c4cbb13e2abd",
             "message": "Update .gitignore\n(cherry picked from commit 9d9ed0e5cceef45fd63dc1f7b3fe6e695da16e83)",
             "timestamp": "2017-02-08T15:37:50+03:00",
-            "url": "https://github.com/fayton/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd",
+            "url": "https://github.com/python/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd",
             "author": {
                 "name": "cbiggles",
                 "email": "berker.peksag+cbiggles@gmail.com",
@@ -105,7 +106,7 @@ class FakeDiffFetcherClient:
     def get(self, url):
         if (
             url
-            == "https://github.com/fayton/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd.diff"
+            == "https://github.com/python/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd.diff"
         ):
             return FakeDiffResponse()
         raise NotImplementedError
@@ -167,6 +168,24 @@ async def test_invalid_branch_name():
     with pytest.raises(mailer.ResponseExit) as exc:
         await event.process()
     assert str(exc.value) == "Invalid branch name."
+
+
+async def test_unexpected_repository():
+    data = data_with_commits.copy()
+    data["commits"] = [data["commits"][0].copy()]
+    data["commits"][0][
+        "url"
+    ] = "https://github.com/fayton/cpython/commit/2d420b342509e6c2b597af82ea74c4cbb13e2abd"
+    smtp = FakeSMTP(hostname="localhost", port=1025)
+    client = Mock(wraps=FakeDiffFetcherClient())
+    request = make_request("POST", "/", data=data)
+    event = mailer.PushEvent(client, smtp, request)
+    with pytest.raises(mailer.ResponseExit) as exc:
+        await event.process()
+    assert str(exc.value) == "Malformed payload"
+    assert exc.value.response.status == 400
+    client.get.assert_not_called()
+    assert smtp.sent_mails == []
 
 
 async def test_send_email():
