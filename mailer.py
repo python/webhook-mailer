@@ -150,15 +150,15 @@ async def health(request):
     return aiohttp.web.Response(status=200)
 
 
-def application(loop):
-    app = aiohttp.web.Application(loop=loop)
+def application():
+    app = aiohttp.web.Application()
     app.router.add_post(
         "/",
         create_handler(
-            lambda: aiohttp.ClientSession(loop=loop),
+            lambda: aiohttp.ClientSession(),
             # TODO: remove use_tls=False if we won't use starttls
             lambda: aiosmtplib.SMTP(
-                hostname=SMTP_HOSTNAME, port=SMTP_PORT, loop=loop, use_tls=False
+                hostname=SMTP_HOSTNAME, port=SMTP_PORT, use_tls=False
             ),
         ),
     )
@@ -167,6 +167,5 @@ def application(loop):
 
 
 if __name__ == "__main__":
-    loop = asyncio.get_event_loop()
-    app = application(loop)
+    app = application()
     aiohttp.web.run_app(app, port=PORT, path=UNIX_SOCKET)
