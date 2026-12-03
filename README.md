@@ -5,7 +5,7 @@ A webhook to send every [CPython][cpython] commit to
 
 ## Requirements
 
-* CPython 3.7
+* CPython 3.14
 * aiohttp
 * aiosmtplib
 
@@ -24,6 +24,8 @@ webhook:
 * `SMTP_USERNAME`: This is optional.
 * `SMTP_PASSWORD`: This is optional.
 * `PORT`: This is optional. Defaults to `8585`.
+* `UNIX_SOCKET`: Optional Unix socket path to listen on alongside the TCP port.
+* `EXPECTED_REPO`: Optional commit URL prefix.
 
 
 ## Usage
