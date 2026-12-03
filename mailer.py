@@ -14,6 +14,7 @@ import aiosmtplib
 
 ALLOWED_BRANCHES_CRE = re.compile(r"^(\d\.\d+|main|master)$")
 EXPECTED_REPO = os.environ.get("EXPECTED_REPO", "https://github.com/python/cpython")
+MAX_WEBHOOK_BODY_SIZE = 1024 * 1024
 SENDER = os.environ.get("SENDER_EMAIL", "sender@example.com")
 RECIPIENT = os.environ.get("RECIPIENT_EMAIL", "recipient@example.com")
 SMTP_HOSTNAME = os.environ.get("SMTP_HOSTNAME", "localhost")
@@ -140,6 +141,8 @@ def create_handler(create_client, smtp_client):
                 return aiohttp.web.Response(status=http.HTTPStatus.OK, text=result)
             except ResponseExit as exc:
                 return exc.response
+            except aiohttp.web.HTTPRequestEntityTooLarge:
+                raise
             except Exception as exc:
                 traceback.print_exception(
                     type(exc), exc, exc.__traceback__, file=sys.stderr
@@ -156,7 +159,7 @@ async def health(request):
 
 
 def application():
-    app = aiohttp.web.Application()
+    app = aiohttp.web.Application(client_max_size=MAX_WEBHOOK_BODY_SIZE)
     app.router.add_post(
         "/",
         create_handler(
