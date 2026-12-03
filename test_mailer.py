@@ -188,6 +188,19 @@ async def test_unexpected_repository():
     assert smtp.sent_mails == []
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+async def test_oversized_webhook(aiohttp_client, monkeypatch, chunked):
+    monkeypatch.setattr(mailer.aiosmtplib, "SMTP", FakeSMTP)
+    client = await aiohttp_client(mailer.application())
+    body = b"{}" + b" " * (1024 * 1024 - 1)
+    headers = {"Content-Type": "application/json"}
+
+    async with client.post(
+        "/", data=body, headers=headers, chunked=chunked
+    ) as response:
+        assert response.status == 413
+
+
 async def test_send_email():
     smtp = FakeSMTP(hostname="localhost", port=1025)
     client = FakeDiffFetcherClient()

@@ -25,6 +25,9 @@ webhook:
 * `SMTP_PASSWORD`: This is optional.
 * `PORT`: This is optional. Defaults to `8585`.
 
+Webhook request bodies are limited to 1 MiB. Larger bodies receive HTTP 413
+when read.
+
 
 ## Usage
 
