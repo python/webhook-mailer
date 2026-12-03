@@ -24,6 +24,9 @@ webhook:
 * `SMTP_USERNAME`: This is optional.
 * `SMTP_PASSWORD`: This is optional.
 * `PORT`: This is optional. Defaults to `8585`.
+* `GITHUB_WEBHOOK_SECRET`: Set this to the same secret configured in GitHub.
+  A non-empty value requires a valid `X-Hub-Signature-256` header on webhook
+  requests. Missing or invalid signatures receive HTTP 403.
 
 
 ## Usage

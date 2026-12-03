@@ -1,6 +1,7 @@
 import asyncio
 import email.message
 import email.utils
+import hmac
 import http
 import http.client
 import os
@@ -14,6 +15,7 @@ import aiosmtplib
 
 ALLOWED_BRANCHES_CRE = re.compile(r"^(\d\.\d+|main|master)$")
 EXPECTED_REPO = os.environ.get("EXPECTED_REPO", "https://github.com/python/cpython")
+GITHUB_WEBHOOK_SECRET = os.environ.get("GITHUB_WEBHOOK_SECRET")
 SENDER = os.environ.get("SENDER_EMAIL", "sender@example.com")
 RECIPIENT = os.environ.get("RECIPIENT_EMAIL", "recipient@example.com")
 SMTP_HOSTNAME = os.environ.get("SMTP_HOSTNAME", "localhost")
@@ -132,8 +134,23 @@ class PushEvent:
         return response
 
 
+async def has_valid_signature(request, secret):
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not signature or not signature.isascii():
+        return False
+    body = await request.read()
+    digest = hmac.new(secret.encode("utf-8"), body, "sha256").hexdigest()
+    return hmac.compare_digest(signature, f"sha256={digest}")
+
+
 def create_handler(create_client, smtp_client):
     async def handler(request):
+        if GITHUB_WEBHOOK_SECRET and not await has_valid_signature(
+            request, GITHUB_WEBHOOK_SECRET
+        ):
+            return aiohttp.web.Response(
+                status=http.HTTPStatus.FORBIDDEN, text="Invalid webhook signature"
+            )
         async with create_client() as client, smtp_client() as smtp:
             try:
                 result = await PushEvent(client, smtp, request).process()
